@@ -1,0 +1,40 @@
+{
+  "name": "mailshepherd",
+  "version": "0.2.0",
+  "description": "Mailbox insight from Apple Mail's own index, plus safe, reversible cleanup. macOS only.",
+  "author": {
+    "name": "Tobias Jul Kastrup",
+    "url": "https://github.com/kastruppro"
+  },
+  "homepage": "https://github.com/kastruppro/mailshepherd-mcp",
+  "repository": "https://github.com/kastruppro/mailshepherd-mcp",
+  "license": "MIT",
+  "keywords": ["apple-mail", "email", "macos", "unsubscribe", "mail-triage"],
+  "userConfig": {
+    "role": {
+      "type": "string",
+      "title": "Role",
+      "description": "reader: only look. organizer: also move mail to a review mailbox and undo it. admin: also send reviewed mail to Trash after 7 days.",
+      "options": ["reader", "organizer", "admin"],
+      "default": "reader"
+    }
+  },
+  "mcpServers": {
+    "mailshepherd": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${CLAUDE_PLUGIN_ROOT}",
+        "--python",
+        ">=3.11",
+        "--frozen",
+        "--no-dev",
+        "mailshepherd-mcp"
+      ],
+      "env": {
+        "MAILSHEPHERD_MCP_ROLE": "${user_config.role}"
+      }
+    }
+  }
+}

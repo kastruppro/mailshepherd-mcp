@@ -1,0 +1,107 @@
+# Pushing a version tag (v*) publishes everywhere: PyPI first, then a GitHub
+# release with the Claude Desktop bundle, and the MCP Registry entry. Uses
+# PyPI trusted publishing: configure a trusted publisher for this repository
+# and the "pypi" environment on pypi.org before the first release. No tokens.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      - name: Check tag matches package version
+        run: |
+          version="$(uv version --short)"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "Tag ${GITHUB_REF_NAME} does not match version ${version}" >&2
+            exit 1
+          fi
+      - name: Build
+        run: uv build
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: dist
+          path: dist/
+      # Tracked files only. Not in dist/: PyPI would refuse it.
+      - name: Build the Claude Desktop bundle
+        run: |
+          git ls-files manifest.json pyproject.toml uv.lock README.md LICENSE src |
+            zip -q -@ mailshepherd-mcp.mcpb
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bundle
+          path: mailshepherd-mcp.mcpb
+
+  publish:
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mailshepherd-mcp/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bundle
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: "Changes: https://github.com/${{ github.repository }}/blob/${{ github.ref_name }}/CHANGELOG.md"
+        run: |
+          gh release create "${GITHUB_REF_NAME}" mailshepherd-mcp.mcpb \
+            --repo "${GITHUB_REPOSITORY}" --verify-tag --notes "${NOTES}"
+
+  registry:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # To upgrade: check the signature as in the registry's publishing guide,
+      # then update both lines.
+      PUBLISHER_VERSION: v1.8.42
+      PUBLISHER_SHA256: f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download mcp-publisher
+        run: |
+          curl -fsSL -o publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${PUBLISHER_SHA256}  publisher.tar.gz" | sha256sum --check
+          tar xzf publisher.tar.gz mcp-publisher
+      - name: Wait until PyPI serves this version
+        run: |
+          url="https://pypi.org/pypi/mailshepherd-mcp/${GITHUB_REF_NAME#v}/json"
+          timeout 600 sh -c "until curl -fsS -o /dev/null '${url}'; do sleep 15; done"
+      - name: Publish to the MCP Registry
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
