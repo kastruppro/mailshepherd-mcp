@@ -1,0 +1,54 @@
+{
+  "manifest_version": "0.4",
+  "name": "macmail-mcp",
+  "display_name": "Apple Mail (macmail-mcp)",
+  "version": "0.2.0",
+  "description": "Mailbox insight from Apple Mail's own index, plus safe, reversible cleanup.",
+  "long_description": "Ask who fills your mailbox, which subscriptions you pay for and what must not be touched. Message bodies never leave your Mac, and the server makes no network calls. It starts read-only; you choose if it may also move mail.\n\nmacOS must let Claude read the Mail folder: see [macOS permissions](https://github.com/kastruppro/macmail-mcp#macos-permissions).",
+  "author": {
+    "name": "Tobias Jul Kastrup",
+    "url": "https://github.com/kastruppro"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kastruppro/macmail-mcp"
+  },
+  "documentation": "https://github.com/kastruppro/macmail-mcp#readme",
+  "support": "https://github.com/kastruppro/macmail-mcp/issues",
+  "server": {
+    "type": "uv",
+    "entry_point": "src/macmail_mcp/__main__.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "${__dirname}",
+        "--frozen",
+        "--no-dev",
+        "macmail-mcp"
+      ],
+      "env": {
+        "MACMAIL_MCP_ROLE": "${user_config.role}"
+      }
+    }
+  },
+  "tools_generated": true,
+  "keywords": ["apple-mail", "email", "macos", "unsubscribe", "mail-triage"],
+  "license": "MIT",
+  "compatibility": {
+    "platforms": ["darwin"],
+    "runtimes": {
+      "python": ">=3.11"
+    }
+  },
+  "user_config": {
+    "role": {
+      "type": "string",
+      "title": "Role",
+      "description": "reader: only look. organizer: also move mail to a review mailbox and undo it. admin: also send reviewed mail to Trash after 7 days.",
+      "default": "reader",
+      "required": true
+    }
+  }
+}

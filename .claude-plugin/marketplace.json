@@ -1,0 +1,14 @@
+{
+  "name": "macmail-mcp",
+  "description": "Apple Mail tools for macOS",
+  "owner": {
+    "name": "Tobias Jul Kastrup"
+  },
+  "plugins": [
+    {
+      "name": "macmail",
+      "source": "./",
+      "description": "Mailbox insight from Apple Mail's own index, plus safe, reversible cleanup. macOS only."
+    }
+  ]
+}
