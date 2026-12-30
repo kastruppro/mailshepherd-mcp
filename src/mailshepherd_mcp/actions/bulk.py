@@ -22,10 +22,12 @@ The dispatch table:
 
 * ``protect`` / ``active`` → no-op, ``reason="verdict_is_noop"``.
 * ``unsubscribe_and_purge`` → move every (non-flagged) message from
-  the sender into today's ``MCP-Trashed-YYYY-MM-DD``.
-* ``keep_subscribed_auto_dispose`` → move only marketing-shaped
-  messages older than ``auto_dispose_days`` (default 30). Receipts /
-  account / official mail stays put.
+  the sender into today's ``MCP-Trashed-YYYY-MM-DD``. Refused unless all of
+  them are clear newsletters.
+* ``keep_subscribed_auto_dispose`` → move only the clear newsletters
+  older than ``auto_dispose_days`` (default 30). The rest stays put.
+
+A clear newsletter has an unsubscribe link and no receipt word in its subject.
 """
 
 from __future__ import annotations
@@ -88,6 +90,9 @@ class BulkActionResult:
     """Candidates dropped before AppleScript ran: no usable Message-ID in
     the index, and no readable ``.emlx`` that has one."""
     applied: bool
+    unclear: int = 0
+    """Messages left alone because they can't be told from a receipt: no
+    receipt word in the subject, but no unsubscribe link either."""
     reason: str = ""
     """Free-form one-line explanation. Always populated for no-ops."""
     failed_message_ids: list[str] | None = None
@@ -193,6 +198,7 @@ def bulk_action(
         skipped: int = 0,
         source_account: str | None = None,
         accounts: list[dict[str, object]] | None = None,
+        unclear: int = 0,
     ) -> BulkActionResult:
         return BulkActionResult(
             verdict=policy_verdict,
@@ -205,6 +211,7 @@ def bulk_action(
             failed=0,
             skipped=skipped,
             applied=False,
+            unclear=unclear,
             reason=reason,
             source_account=source_account,
             accounts=accounts,
@@ -222,13 +229,22 @@ def bulk_action(
     refs = _select_candidates(
         policy_verdict=policy_verdict,
         sender=sender,
-        max_messages=max_messages,
         auto_dispose_days=auto_dispose_days,
         mailbox=mailbox,
         source_account=source_account,
     )
     if not refs:
         return _preview("no_candidates")
+
+    # Safety net #5, first half: a subject we don't know proves nothing, so
+    # auto-dispose moves a message only when it has an unsubscribe link too.
+    unclear = sum(not ref.has_unsubscribe for ref in refs)
+    if policy_verdict == "keep_subscribed_auto_dispose":
+        if unclear == len(refs):
+            return _preview(
+                "receipts_not_separable", candidates=len(refs), unclear=unclear
+            )
+        refs = [ref for ref in refs if ref.has_unsubscribe]
 
     # Resolve the target account from the raw DB refs BEFORE any
     # per-message .emlx disk walk. The account-UUID
@@ -256,19 +272,22 @@ def bulk_action(
             source_account=resolved_source,
         )
 
-    # Server-side protect guard. docs/architecture.md safety net #5:
-    # reject ``unsubscribe_and_purge`` when any candidate looks
-    # transactional / account / official - mirroring the
-    # ``find_buried_important`` invariant so a misclassified LLM verdict
-    # can't bypass the policy layer. Scoped to ``unsubscribe_and_purge``:
-    # ``keep_subscribed_auto_dispose`` already excludes those categories
-    # at the DB level via ``marketing_only``. Runs on ``refs`` (subjects
-    # are a DB field) so we refuse before any disk/AppleScript work and
-    # the dry-run reports the same refusal.
-    if policy_verdict == "unsubscribe_and_purge" and any(
-        is_protected_subject(ref.subject) for ref in refs
-    ):
-        return _preview("sender_is_protected", candidates=len(refs))
+    # Safety net #5, second half: a purge takes everything, so one receipt, or
+    # one message that could be one, stops it. ``refs`` is still all of the
+    # sender's mail here: a receipt must count even when ``max_messages``
+    # would keep it out of this batch.
+    if policy_verdict == "unsubscribe_and_purge":
+        if any(is_protected_subject(ref.subject) for ref in refs):
+            return _preview("sender_is_protected", candidates=len(refs))
+        if unclear:
+            return _preview(
+                "receipts_not_separable",
+                candidates=len(refs),
+                unclear=unclear,
+                source_account=resolved_source,
+            )
+
+    refs = refs[:max_messages]
 
     resolved, unresolved = _resolve_message_ids(refs, mail_root=mail_root)
     skipped = len(unresolved)
@@ -277,6 +296,7 @@ def bulk_action(
             "no_resolvable_message_ids",
             candidates=len(refs),
             skipped=skipped,
+            unclear=unclear,
         )
 
     if not apply:
@@ -285,6 +305,7 @@ def bulk_action(
             candidates=len(refs),
             resolvable=len(resolved),
             skipped=skipped,
+            unclear=unclear,
             source_account=resolved_source,
         )
 
@@ -377,6 +398,7 @@ def bulk_action(
         failed=batch.failed,
         skipped=skipped,
         applied=True,
+        unclear=unclear,
         reason="applied_partial" if remaining else "applied",
         failed_message_ids=[t.message_id for t in batch.errors] or None,
         errors=applescript.sample_errors(batch.errors.values()) or None,
@@ -434,21 +456,20 @@ def _select_candidates(
     *,
     policy_verdict: str,
     sender: str,
-    max_messages: int | None,
     auto_dispose_days: int,
     mailbox: str | None,
     source_account: str | None,
 ) -> list[MessageRef]:
-    """Pick the messages the verdict covers. Flagged mail is never picked."""
-    marketing_only = policy_verdict == "keep_subscribed_auto_dispose"
+    """All the messages the verdict is about, before the guards and before
+    ``max_messages``. Flagged mail is never picked."""
+    auto_dispose = policy_verdict == "keep_subscribed_auto_dispose"
     with connect() as conn:
         return messages_for_sender_bulk(
             conn,
             sender,
             mailbox=mailbox,
-            max_messages=max_messages,
-            older_than_days=auto_dispose_days if marketing_only else None,
-            marketing_only=marketing_only,
+            older_than_days=auto_dispose_days if auto_dispose else None,
+            uncategorised_only=auto_dispose,
             account_uuid=source_account,
         )
 

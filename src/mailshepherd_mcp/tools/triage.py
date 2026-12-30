@@ -238,7 +238,7 @@ def register(mcp: FastMCP) -> None:
              "category_samples": {
                  "transactional": [
                      "Ordrebekræftelse #...", "Din ordre er sendt"]},
-             "marketing_count": 1095,
+             "marketing_count": 1095, "unclear_count": 0,
              "automated_ratio": 1.0}
         """
         with connect() as conn:

@@ -119,6 +119,14 @@ Three layers enforce it:
    model therefore cannot bypass the policy layer. Dry runs still report
    candidate counts. `decide_policy()` itself never proposes a purge for
    a sender with transactional or account subjects.
+   No word list knows every receipt, so an unknown subject is never taken
+   for a newsletter. A message is moved only when Mail also saw an
+   unsubscribe link in it (`messages.unsubscribe_type > 0`); in one real
+   mailbox of 43,798 messages 4 % of the clear receipts had one.
+   `keep_subscribed_auto_dispose` leaves the rest and counts them in
+   `unclear`. `unsubscribe_and_purge` is refused (reason
+   `receipts_not_separable`) if one message is unclear. Both look at all of
+   the sender's mail in scope, not only the first `max_messages`.
    Mail in a Trash mailbox is never a candidate.
    A script written by the model would skip this rule and the journal, so
    the server instructions tell it to stop when a tool can't move

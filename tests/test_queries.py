@@ -759,7 +759,7 @@ def test_auto_dispose_skips_what_a_purge_refuses(tmp_path: Path) -> None:
         ],
     )
     with connect(db) as conn:
-        refs = messages_for_sender_bulk(conn, "bank@x.example", marketing_only=True)
+        refs = messages_for_sender_bulk(conn, "bank@x.example", uncategorised_only=True)
     assert [r.subject for r in refs] == ["Summer offer"]
 
 
@@ -805,7 +805,7 @@ def test_analyze_sender_counts_multi_category_subject_once(tmp_path: Path) -> No
         result = analyze_sender(conn, "a@x.example")
     assert result is not None
     assert result.category_counts == {"transactional": 10, "personal": 10}
-    assert result.marketing_count == 10
+    assert (result.marketing_count, result.unclear_count) == (0, 10)
 
 
 def test_sample_subject_covers_every_rowid_of_an_address(tmp_path: Path) -> None:
@@ -922,3 +922,22 @@ def test_replies_sent_from_gmail_protect_the_sender(gmail_db: Path) -> None:
     assert (analysis.reply_count, analysis.last_reply_days) == (1, 2)
     assert protect["friend@home.example"].reasons == ["replied_recent"]
     assert [r.reply_count for r in domain] == [1]
+
+
+def test_analyze_sender_splits_newsletters_from_unclear_mail(
+    envelope_db: Path,
+) -> None:
+    """No receipt word is not enough to be a newsletter: Mail must also have
+    seen an unsubscribe link. ``NULL`` means it has not."""
+    conn = sqlite3.connect(envelope_db)
+    conn.execute(
+        "UPDATE messages SET unsubscribe_type = CASE WHEN ROWID % 2 THEN 0 END "
+        "WHERE ROWID IN (SELECT m.ROWID FROM messages m JOIN addresses a "
+        "ON a.ROWID = m.sender WHERE a.address = 'noreply@bulky.example' LIMIT 8)"
+    )
+    conn.commit()
+    conn.close()
+    with connect(envelope_db) as ro:
+        result = analyze_sender(ro, "noreply@bulky.example")
+    assert result is not None
+    assert (result.marketing_count, result.unclear_count) == (42, 8)

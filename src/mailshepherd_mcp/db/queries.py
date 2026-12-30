@@ -634,7 +634,12 @@ class SenderAnalysis:
     category_samples: dict[CategoryKey, list[str]] = field(default_factory=dict)
     """Up to ``sample_n`` recent example subjects per matched category."""
     marketing_count: int = 0
-    """Messages whose subject matched *none* of the protect categories."""
+    """Clear newsletters: the subject matched *none* of the categories, and
+    Mail saw an unsubscribe link."""
+    unclear_count: int = 0
+    """The subject matched no category, but there is no unsubscribe link
+    either. Can be a receipt in words we don't know, so ``bulk_action``
+    leaves these alone."""
     automated_ratio: float = 0.0
     """Fraction Apple Mail marked as ``automated_conversation = 1``."""
     has_apple_unsubscribe: bool = False
@@ -702,7 +707,9 @@ def analyze_sender(
             MAX(m.date_received) AS last_ts,
             {cat_select},
             SUM(CASE WHEN NOT ({_ANY_CATEGORY_SQL}) THEN 1 ELSE 0 END)
-                AS marketing
+                AS uncategorised,
+            SUM(CASE WHEN m.unsubscribe_type > 0 AND NOT ({_ANY_CATEGORY_SQL})
+                THEN 1 ELSE 0 END) AS marketing
         FROM messages m
         JOIN subjects s ON s.ROWID = m.subject
         JOIN mailboxes mb ON mb.ROWID = m.mailbox
@@ -711,7 +718,8 @@ def analyze_sender(
           {mb_clause}
     """
     patterns = [pat.pattern for pat in CATEGORIES.values()]
-    params: list[object] = [*patterns, *patterns]  # cat_select, then marketing
+    # cat_select, then uncategorised, then marketing
+    params: list[object] = [*patterns, *patterns, *patterns]
     params.extend(addr_ids)
     params.extend(mb_params)
     row = conn.execute(sql, params).fetchone()
@@ -794,6 +802,7 @@ def analyze_sender(
         category_counts={k: v for k, v in cat_counts.items() if v > 0},
         category_samples=samples,
         marketing_count=int(row["marketing"] or 0),
+        unclear_count=int(row["uncategorised"] or 0) - int(row["marketing"] or 0),
         automated_ratio=round(float(row["automated_ratio"] or 0.0), 3),
         has_apple_unsubscribe=bool(row["has_unsub"]),
     )
@@ -1518,6 +1527,10 @@ class MessageRef:
     """RFC 5322 Message-ID header as stored in the index
     (``message_global_data.message_id_header``), not cleaned up. ``""`` when
     the index has none. Not ``messages.message_id``: that is an integer."""
+    has_unsubscribe: bool = False
+    """Mail saw an unsubscribe link (``unsubscribe_type > 0``). The best sign
+    of a newsletter: in one real mailbox 4 % of 3,650 clear receipts had it.
+    ``False`` proves nothing."""
 
 
 def _message_refs(
@@ -1540,7 +1553,8 @@ def _message_refs(
             mb.url AS mailbox_url,
             m.date_received AS ts,
             s.subject AS subject,
-            {message_id_col} AS message_id
+            {message_id_col} AS message_id,
+            m.unsubscribe_type > 0 AS has_unsubscribe
         FROM messages m
         JOIN subjects s ON s.ROWID = m.subject
         JOIN mailboxes mb ON mb.ROWID = m.mailbox
@@ -1568,6 +1582,7 @@ def _message_refs(
                 date_received=int(r["ts"] or 0),
                 subject=(r["subject"] or "").strip(),
                 message_id=r["message_id"] or "",
+                has_unsubscribe=bool(r["has_unsubscribe"]),
             )
         )
     return out
@@ -1617,7 +1632,7 @@ def messages_for_sender_bulk(
     mailbox: str | None = None,
     max_messages: int | None = None,
     older_than_days: int | None = None,
-    marketing_only: bool = False,
+    uncategorised_only: bool = False,
     exclude_flagged: bool = True,
     exclude_mcp_trashed: bool = True,
     account_uuid: str | None = None,
@@ -1640,10 +1655,10 @@ def messages_for_sender_bulk(
             is more than this many days ago. ``None`` = no age filter.
             Used by ``keep_subscribed_auto_dispose`` to leave recent
             marketing alone for a grace period.
-        marketing_only: If True, exclude messages whose subject matches
+        uncategorised_only: If True, exclude messages whose subject matches
             any of the four protect categories (transactional, account,
-            personal, official). This is the "marketing-shaped" filter
-            for the auto-dispose verdict.
+            personal, official). What is left is not all newsletters: check
+            ``MessageRef.has_unsubscribe`` too.
         exclude_flagged: If True (default), drop messages the user has
             manually flagged in Mail.app. Belt-and-braces - by the time
             we're here the policy layer should already have routed
@@ -1728,7 +1743,7 @@ def messages_for_sender_bulk(
             )
             extra_params.append(f"%//{uuid_like}/%")
             extra_params.append(f"%///{uuid_like}/%")
-    if marketing_only:
+    if uncategorised_only:
         where_extra.append(f"AND NOT ({_ANY_CATEGORY_SQL})")
         extra_params.extend(pat.pattern for pat in CATEGORIES.values())
 

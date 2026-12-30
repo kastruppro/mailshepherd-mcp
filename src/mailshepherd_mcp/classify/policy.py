@@ -64,6 +64,10 @@ class SenderAnalysisInput:
     has_transactional: bool
     has_account: bool
     has_official: bool
+    marketing_count: int
+    """Mail that is clearly a newsletter; see ``SenderAnalysis``."""
+    unclear_count: int
+    """Mail that can't be told from a receipt."""
 
 
 @dataclass(frozen=True)
@@ -119,7 +123,10 @@ def decide_policy(
        old marketing.
     3. **unsubscribe_and_purge** - bulk-shaped sender with a working
        unsubscribe channel and zero protect signals. A sender with any
-       transactional/account subject never lands here.
+       transactional/account subject never lands here. One with mail that
+       can't be told from a receipt gets ``keep_subscribed_auto_dispose``
+       (which moves only the clear newsletters) or ``active``, with the
+       reason ``receipts_not_separable``.
     4. **active** - fallthrough. Probably a person you correspond with
        occasionally, or a sub-bulk sender with transactional/account
        mail; leave alone.
@@ -196,6 +203,9 @@ def decide_policy(
             notes.append("manage_at_provider")
         elif not has_one_click:
             notes.append("no_one_click_unsubscribe")
+        if analysis.unclear_count and not analysis.marketing_count:
+            # Right verdict, but bulk_action will find nothing it may move.
+            notes.append("receipts_not_separable")
         return PolicyDecision(
             verdict="keep_subscribed_auto_dispose",
             confidence=0.75,
@@ -211,7 +221,18 @@ def decide_policy(
     # disposing receipts/signups, so it falls through to ``active``.
     # Review 2026-10-14.
     has_keep_signal = analysis.has_transactional or analysis.has_account
-    if has_unsub_channel and bulky_or_automated and not has_keep_signal:
+    purgeable = has_unsub_channel and bulky_or_automated and not has_keep_signal
+    if purgeable and analysis.unclear_count:
+        reasons.append("receipts_not_separable")
+        if analysis.marketing_count and bulk_volume:
+            reasons.append("bulk_volume")
+            return PolicyDecision(
+                verdict="keep_subscribed_auto_dispose",
+                confidence=0.6,
+                reasons=reasons,
+                notes=notes,
+            )
+    elif purgeable:
         if has_one_click:
             reasons.append("has_one_click_unsubscribe")
             confidence = 0.85

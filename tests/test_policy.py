@@ -27,6 +27,8 @@ def _ai(**overrides) -> SenderAnalysisInput:
         has_transactional=False,
         has_account=False,
         has_official=False,
+        marketing_count=10,
+        unclear_count=0,
     )
     base.update(overrides)
     return SenderAnalysisInput(**base)
@@ -257,3 +259,44 @@ def test_mid_volume_transactional_sender_is_not_purged() -> None:
     )
     assert d.verdict == "active"
     assert "has_transactional" in d.reasons
+
+
+# ---------------------------------------------------------------------------
+# mail that can't be told from a receipt
+# ---------------------------------------------------------------------------
+
+
+def test_unclear_mail_stops_a_purge() -> None:
+    """Newsletters plus mail nobody can place: only the newsletters may go."""
+    d = decide_policy(
+        _ai(
+            count_total=100,
+            has_apple_unsubscribe=True,
+            automated_ratio=1.0,
+            marketing_count=99,
+            unclear_count=1,
+        ),
+        _ui(source="header", one_click=True),
+    )
+    assert d.verdict == "keep_subscribed_auto_dispose"
+    assert "receipts_not_separable" in d.reasons
+
+
+def test_only_unclear_mail_is_left_alone() -> None:
+    d = decide_policy(
+        _ai(count_total=100, automated_ratio=1.0, marketing_count=0, unclear_count=100),
+        _ui(source="body"),
+    )
+    assert d.verdict == "active"
+    assert "receipts_not_separable" in d.reasons
+
+
+def test_mixed_sender_without_clear_newsletters_gets_a_note() -> None:
+    d = decide_policy(
+        _ai(
+            count_total=100, has_transactional=True, marketing_count=0, unclear_count=60
+        ),
+        _ui(source="header"),
+    )
+    assert d.verdict == "keep_subscribed_auto_dispose"
+    assert "receipts_not_separable" in d.notes

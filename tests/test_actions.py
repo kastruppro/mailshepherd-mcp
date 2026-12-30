@@ -459,7 +459,7 @@ def test_auto_dispose_only_marketing_and_only_old(
     assert r.applied is False
     assert r.reason == "dry_run"
 
-    # Elgiganten has 20 marketing + 1 transactional. With marketing_only
+    # Elgiganten has 20 marketing + 1 transactional. With uncategorised_only
     # the transactional row must be excluded.
     r2 = bulk.bulk_action(
         "keep_subscribed_auto_dispose",
@@ -1826,7 +1826,7 @@ def _send_from(envelope_db: Path, address: str, rowids: list[int]) -> None:
             "INSERT INTO addresses (address) VALUES (?)", (address,)
         ).lastrowid
         conn.executemany(
-            "UPDATE messages SET sender = ? WHERE ROWID = ?",
+            "UPDATE messages SET sender = ?, unsubscribe_type = 1 WHERE ROWID = ?",
             [(sender, rowid) for rowid in rowids],
         )
     conn.close()
@@ -2272,3 +2272,128 @@ def test_account_lookup_never_reuses_its_loop_variable() -> None:
         bound = set(re.findall(r"set (\w+) to missing value", script))
         assert loop_vars and bound
         assert not loop_vars & bound
+
+
+# ---------------------------------------------------------------------------
+# Safety net #5: mail that can't be told from a receipt stays
+# ---------------------------------------------------------------------------
+
+SHOP = "shop@mixed.example"
+
+
+def _seed_shop(envelope_db: Path, mails: list[tuple[str, int | None]]) -> list[str]:
+    """Mail from :data:`SHOP` in INBOX, all 60 days old or more, newest first.
+
+    Each is ``(subject, unsubscribe_type)``. Returns their Message-IDs.
+    """
+    ids = [f"shop{i}@mixed.example" for i in range(len(mails))]
+    with sqlite3.connect(envelope_db) as conn:
+        sender = conn.execute(
+            "INSERT INTO addresses (address) VALUES (?)", (SHOP,)
+        ).lastrowid
+        for i, (subject, unsubscribe_type) in enumerate(mails):
+            conn.execute(
+                "INSERT INTO messages (sender, subject, mailbox, global_message_id, "
+                "date_received, deleted, flagged, unsubscribe_type) "
+                "VALUES (?, ?, 1, ?, strftime('%s','now') - ?, 0, 0, ?)",
+                (
+                    sender,
+                    conn.execute(
+                        "INSERT INTO subjects (subject) VALUES (?)", (subject,)
+                    ).lastrowid,
+                    conn.execute(
+                        "INSERT INTO message_global_data (message_id_header) "
+                        "VALUES (?)",
+                        (f"<{ids[i]}>",),
+                    ).lastrowid,
+                    (60 + i) * 86_400,
+                    unsubscribe_type,
+                ),
+            )
+    conn.close()
+    return ids
+
+
+def test_auto_dispose_leaves_mail_without_an_unsubscribe_link(
+    stub_actions: dict[str, Callable[..., Any]],
+    envelope_db: Path,
+    fake_mail: FakeMail,
+    live_mode: None,
+) -> None:
+    """A subject with no receipt word can still be a receipt."""
+    ad, unknown, no_value, receipt = _seed_shop(
+        envelope_db,
+        [
+            ("Ugens tilbud", 1),
+            ("Glæd dig, den er på vej", 0),
+            ("Vi ses på lørdag", None),
+            ("Tak for dit køb", 1),
+        ],
+    )
+    result = _run(
+        stub_actions["bulk_action"](
+            verdict="keep_subscribed_auto_dispose", sender=SHOP, apply=True
+        )
+    )
+    assert (result["moved"], result["unclear"]) == (1, 2)
+    assert fake_mail.where(ad) == [result["label"]]
+    for kept in (unknown, no_value, receipt):
+        assert fake_mail.where(kept) == ["INBOX"]
+
+
+@pytest.mark.parametrize(
+    "verdict", ["keep_subscribed_auto_dispose", "unsubscribe_and_purge"]
+)
+def test_sender_stays_when_nothing_can_be_told_apart(
+    stub_actions: dict[str, Callable[..., Any]],
+    envelope_db: Path,
+    fake_mail: FakeMail,
+    live_mode: None,
+    verdict: str,
+) -> None:
+    ids = _seed_shop(envelope_db, [("Glæd dig", 0), ("Vi ses på lørdag", None)])
+    result = _run(stub_actions["bulk_action"](verdict=verdict, sender=SHOP, apply=True))
+    assert result["reason"] == "receipts_not_separable"
+    assert (result["applied"], result["moved"], result["unclear"]) == (False, 0, 2)
+    assert fake_mail.scripts == []
+    assert [fake_mail.where(i) for i in ids] == [["INBOX"], ["INBOX"]]
+
+
+@pytest.mark.parametrize(
+    ("oldest", "reason"),
+    [
+        (("Faktura 1", 1), "sender_is_protected"),
+        (("Vi ses på lørdag", 0), "receipts_not_separable"),
+    ],
+)
+def test_purge_checks_all_the_senders_mail_not_only_the_first_batch(
+    stub_actions: dict[str, Callable[..., Any]],
+    envelope_db: Path,
+    fake_mail: FakeMail,
+    live_mode: None,
+    oldest: tuple[str, int],
+    reason: str,
+) -> None:
+    _seed_shop(envelope_db, [("Ugens tilbud", 1)] * 5 + [oldest])
+    result = _run(
+        stub_actions["bulk_action"](
+            verdict="unsubscribe_and_purge", sender=SHOP, apply=True, max_messages=2
+        )
+    )
+    assert result["reason"] == reason
+    assert fake_mail.scripts == []
+
+
+def test_purge_of_a_clear_newsletter_still_works(
+    stub_actions: dict[str, Callable[..., Any]],
+    envelope_db: Path,
+    fake_mail: FakeMail,
+    live_mode: None,
+) -> None:
+    _seed_shop(envelope_db, [("Ugens tilbud", 1), ("Nyt i butikken", 2)])
+    result = _run(
+        stub_actions["bulk_action"](
+            verdict="unsubscribe_and_purge", sender=SHOP, apply=True
+        )
+    )
+    assert (result["moved"], result["unclear"]) == (2, 0)

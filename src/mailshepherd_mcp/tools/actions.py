@@ -38,6 +38,7 @@ class BulkActionResultDict(TypedDict, total=False):
     failed: int
     skipped: int
     applied: bool
+    unclear: int
     reason: str
     failed_message_ids: list[str]
     errors: list[str]
@@ -116,6 +117,14 @@ def register(
         ``keep_subscribed_auto_dispose`` instead (which auto-skips
         receipts) or pick a more specific filter.
 
+        If the result reports ``reason="receipts_not_separable"``, nothing
+        was moved: ``unclear`` of the messages have no receipt word in the
+        subject, but no unsubscribe link either, so they can be receipts in
+        words the server doesn't know. After ``unsubscribe_and_purge``,
+        preview ``keep_subscribed_auto_dispose``, which moves only the clear
+        newsletters. If that says the same, leave the sender's mail where it
+        is and tell the user why. Do not try another way.
+
         If the result reports ``reason="gmail_not_supported"``, nothing
         was moved and no retry will help: in a Gmail account Mail only
         adds a label, and the mail stays in the inbox. Tell the user, and
@@ -136,11 +145,12 @@ def register(
           ``propose_policy`` without branching.
         * ``unsubscribe_and_purge`` - move every non-flagged message
           from the sender into today's ``MCP-Trashed-YYYY-MM-DD``
-          mailbox. Snapshot DB records the original location so
-          ``undo`` can restore.
-        * ``keep_subscribed_auto_dispose`` - move only marketing-shaped
-          messages older than ``auto_dispose_days``. Receipts /
-          account / official mail stays put.
+          mailbox. Refused unless all of it is clear newsletters.
+          Snapshot DB records the original location so ``undo`` can
+          restore.
+        * ``keep_subscribed_auto_dispose`` - move only clear newsletters
+          (unsubscribe link, no receipt word in the subject) older than
+          ``auto_dispose_days``. Everything else stays put.
 
         **Apply is False by default.** First call always returns the
         candidate count without touching Mail.app. To actually move,
@@ -185,7 +195,9 @@ def register(
             Counts and the snapshot label. ``applied`` is the trustable
             field: if False, no subprocess fired. If ``failed`` is above
             0, those messages were not moved, and ``errors`` has up to
-            three of the reasons Mail gave: tell the user. If ``partial``
+            three of the reasons Mail gave: tell the user. ``unclear`` is
+            how many were left because they might be receipts: tell the
+            user that too. If ``partial``
             is true, call again to do the ``remaining`` ones.
 
         Example:
@@ -196,7 +208,7 @@ def register(
              "label": "MCP-Trashed-2026-05-17",
              "candidates": 47, "resolvable": 47,
              "moved": 0, "failed": 0, "skipped": 0,
-             "applied": false, "reason": "dry_run"}
+             "applied": false, "unclear": 0, "reason": "dry_run"}
         """
 
         if apply:
@@ -239,6 +251,7 @@ def register(
                 "failed": result.failed,
                 "skipped": result.skipped,
                 "applied": result.applied,
+                "unclear": result.unclear,
                 "reason": result.reason,
             }
             if result.failed_message_ids:

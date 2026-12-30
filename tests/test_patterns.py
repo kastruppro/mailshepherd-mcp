@@ -32,7 +32,7 @@ from mailshepherd_mcp.classify.patterns import (
         # Account / membership
         ("Welcome to Substack!", {"account"}),
         ("Bekræft din konto", {"transactional", "account"}),
-        ("Your account statement is ready", {"account"}),
+        ("Your account statement is ready", {"transactional", "account"}),
         ("Tilmeld dig nyhedsbrev", {"account"}),
         # Official Danish
         ("Ny meddelelse fra borger.dk", {"official"}),
@@ -107,3 +107,59 @@ def test_categories_cover_all_keys() -> None:
         "account",
         "official",
     }
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "Tak for dit køb",
+        "Dit indkøb hos Butik A/S",
+        "Vi har modtaget din bestilling",
+        "Din billet til lørdag",
+        "Her er dine billetter",
+        "Din pakke er klar",
+        "Pakken kan afhentes i dag",
+        "Dine varer er afsendt",
+        "Du har betalt 199 kr.",
+        "Din returnering er modtaget",
+        "Din regning for maj",
+        "Vi har leveret dine varer",
+        "Din rejseplan",
+        "Din forsikring er ændret",
+        "Lønseddel for maj",
+        "Årsopgørelse 2026",
+        "Thank you for your purchase",
+        "Your e-ticket",
+        "Your boarding pass",
+        "Your itinerary",
+        "Your statement is ready",
+        "Your parcel was delivered",
+        "Your transaction ID",
+        "Withdrawal successful",
+        "Your deposit has been received",
+        "Transfer completed",
+        "Your rental was ended",
+        "Notice about credit note",
+        "We have received your claim",
+        "All set for your trip to Budapest",
+        "Your web hosting has been canceled",
+        "Overførsel gennemført",
+        "Kreditnota 17",
+        "Din rejse ABC123",
+        "Din leje blev afsluttet",
+        "Din booking er annulleret",
+        "Opsigelse modtaget",
+    ],
+)
+def test_purchases_and_tickets_are_protected(subject: str) -> None:
+    assert is_protected_subject(subject)
+
+
+@pytest.mark.parametrize(
+    "subject",
+    ["Nyheder fra København", "Købmandens bedste råd", "Julepakkeleg med venner"],
+)
+def test_words_that_only_contain_a_receipt_word_are_not_protected(
+    subject: str,
+) -> None:
+    assert not is_protected_subject(subject)

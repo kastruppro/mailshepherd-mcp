@@ -58,6 +58,15 @@ First public version.
 
 ### Fixed
 
+- Mail that might be a receipt is no longer moved. A subject without a known
+  receipt word used to count as marketing. Now a message is moved only when
+  Mail also saw an unsubscribe link in it; the rest stays and is counted in
+  `unclear`. If nothing can be told apart, `bulk_action` moves nothing
+  (`receipts_not_separable`).
+- Many more receipt words are known, such as "purchase", "ticket", "køb",
+  "bestilling", "billet", "pakke" and "regning".
+- `unsubscribe_and_purge` checks all of the sender's mail before it moves
+  anything, not only the first `max_messages`.
 - Gmail accounts are read correctly. Mail stores their messages under All
   Mail only, so every tool that looks in INBOX by default left them out
   without saying so, and replies sent from Gmail did not protect the

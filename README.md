@@ -223,6 +223,11 @@ Nothing is deleted in the same step as it is moved.
 5. Mail that looks transactional (invoices, receipts, password resets,
    account and government mail) is refused for `unsubscribe_and_purge`
    on the server, regardless of what the model decided.
+6. Mail that might be a receipt stays. The server knows many receipt words
+   in English and Danish, but not all, so it moves a message only when Mail
+   also saw an unsubscribe link in it. If a sender's receipts can't be told
+   from its newsletters that way, its mail is left where it is, and the
+   result says how many (`unclear`).
 
 **Gmail accounts are read-only for now.** Every read tool covers them, but
 `bulk_action` refuses to move their mail. In a Gmail account Mail only adds a

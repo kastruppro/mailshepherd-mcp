@@ -23,6 +23,10 @@ The keyword lists are deliberately broad. False positives here are
 cheap (a sender lands on the protect list and the LLM merely needs to
 look at the sample subjects); false negatives are expensive (a real
 invoice ends up in `MCP-Trashed`).
+
+No list knows every receipt. So a subject without a keyword only means
+"unknown", never "newsletter": ``bulk_action`` also wants an unsubscribe
+link before it moves a message (``MessageRef.has_unsubscribe``).
 """
 
 from __future__ import annotations
@@ -73,7 +77,56 @@ _TRANSACTIONAL_TERMS = [
     "agreement",
     "tax",
     "legal",
-    # Danish
+    "purchase",
+    "ticket",
+    "itinerary",
+    "boarding",
+    "statement",
+    "billing",
+    "parcel",
+    "delivered",
+    "insurance",
+    "warranty",
+    "payslip",
+    "transaction",
+    "withdrawal",
+    "deposit",
+    "transfer",
+    "rental",
+    "credit note",
+    "your claim",
+    "your trip",
+    "cancel",
+    # Danish. Short words are anchored: "køb" is also in "København".
+    r"\b(ind)?k(ø|oe)b(et|t|te)?\b",
+    "bestilling",
+    "billet",
+    r"\bpakke(n|nr|label)?\b",
+    "afhent",
+    "afsendt",
+    "leveret",
+    "leveres",
+    "betalt",
+    r"\bregning",
+    r"\bretur",
+    "opkræv",
+    "opkraev",
+    "reserver",
+    "rejseplan",
+    "forsikring",
+    r"\bgaranti",
+    "lønseddel",
+    "loenseddel",
+    "opgørelse",
+    "opgoerelse",
+    "transaktion",
+    "overførsel",
+    "overfoersel",
+    "kreditnota",
+    "din rejse",
+    "din leje",
+    "annuller",
+    "opsig",
     "faktura",
     "kvittering",
     "ordre",
@@ -221,8 +274,7 @@ def classify_subject(subject: str) -> set[CategoryKey]:
 
     A subject can fall into multiple categories at once (e.g. ``"Re:
     Faktura"`` is both ``personal`` and ``transactional``). Returns an
-    empty set if nothing matches - that's the "marketing/unknown"
-    bucket implicitly.
+    empty set if nothing matches, which means "unknown".
     """
     if not subject:
         return set()

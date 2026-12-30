@@ -253,6 +253,8 @@ def register(mcp: FastMCP, *, mail_root: Path | None = None) -> None:
             has_transactional=(analysis.category_counts.get("transactional", 0) > 0),
             has_account=analysis.category_counts.get("account", 0) > 0,
             has_official=analysis.category_counts.get("official", 0) > 0,
+            marketing_count=analysis.marketing_count,
+            unclear_count=analysis.unclear_count,
         )
         ui = UnsubscribeInfoInput(
             source=unsub["source"],
@@ -279,6 +281,7 @@ def register(mcp: FastMCP, *, mail_root: Path | None = None) -> None:
                 "last_reply_days": analysis.last_reply_days,
                 "automated_ratio": analysis.automated_ratio,
                 "marketing_count": analysis.marketing_count,
+                "unclear_count": analysis.unclear_count,
                 "category_counts": dict(analysis.category_counts),
                 "has_apple_unsubscribe": analysis.has_apple_unsubscribe,
             },
